@@ -13,6 +13,8 @@ Initial decentralized Registry synchronization protocol.
 - `FileSyncStore` / `InMemorySyncStore` delivery tracking that survives restart
 - Optional HTTP adapter via `gemvc/mesh-http` (`HttpSyncClient`, `SyncHttpFacade`)
 - Protocol specification and in-process 2/10/100-node tests
+- Optional `diagnostics(false)` so LabSync polling does not live-probe peers
+- Docker laboratory qualification notes (`docs/REAL-NETWORK.md`)
 
 ### Dependencies
 

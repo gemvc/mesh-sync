@@ -151,6 +151,9 @@ An issuer `revoke` event is applied to `RevocationSink` so subsequent `Membershi
 - Eventual consistency, not linearizability.
 - Peer addresses and memberships are operator-provisioned (no automatic key distribution).
 - Single-host file store; no distributed consensus.
-- 100-node results in this tree are in-process simulations plus a containerized PHPUnit run.
-- Revocation replication does not replace mesh-identity assessment at invocation time.
+- `SyncStore` and `LocalRegistry` are **not** one atomic durable transaction. Recovery is remirror-on-startup plus `already_applied` retries.
+- `LabSync/diagnostics` must not live-probe peers (default `diagnostics(false)`). Live `SYNC_CHECK` from every diagnostics poll saturates a 10-node Docker mesh.
+- Independent node volumes must be wiped when identities are re-provisioned. Leftover replica events signed under previous keys fail closed and split fingerprints.
+- 100-node results in this tree remain in-process simulations. Real-network evidence is 3 and 10 Docker nodes (see `docs/REAL-NETWORK.md`).
+- Docker Desktop CPU, RAM, and latency are not a production capacity claim.
 - Fast Internal Trust, aggregator, brokers, and streaming are out of scope.
