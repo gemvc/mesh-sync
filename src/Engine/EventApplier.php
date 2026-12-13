@@ -87,6 +87,8 @@ final class EventApplier
                 $ownerRevisions,
                 $state->lastReconcileAt,
                 $state->nextCheckAt,
+                $state->networkId,
+                $state->issuerKeyId,
             ),
         ];
     }

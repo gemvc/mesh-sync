@@ -11,8 +11,11 @@ use Gemvc\Mesh\Registry\Document\SignedDocumentCodec;
 
 final class FileSyncStore implements SyncStore
 {
-    public function __construct(private readonly string $path)
-    {
+    public function __construct(
+        private readonly string $path,
+        private readonly string $networkId = '',
+        private readonly string $issuerKeyId = '',
+    ) {
         if ($path === '' || str_contains($path, "\0")) {
             throw new InvalidContractException('Synchronization store path is invalid.');
         }
@@ -22,7 +25,10 @@ final class FileSyncStore implements SyncStore
     {
         $handle = $this->open();
         try {
-            return $this->decode(stream_get_contents($handle));
+            $state = $this->decode(stream_get_contents($handle));
+            $this->assertEpoch($state);
+
+            return $state;
         } finally {
             flock($handle, LOCK_UN);
             fclose($handle);
@@ -36,7 +42,9 @@ final class FileSyncStore implements SyncStore
     {
         $handle = $this->open();
         try {
-            $next = $mutation($this->decode(stream_get_contents($handle)));
+            $current = $this->decode(stream_get_contents($handle));
+            $this->assertEpoch($current);
+            $next = $this->stamp($current, $mutation($current));
             $json = Json::encode($this->encode($next));
             rewind($handle);
             if (ftruncate($handle, 0) === false || fwrite($handle, $json) === false) {
@@ -99,7 +107,9 @@ final class FileSyncStore implements SyncStore
         return [
             'events' => $events,
             'generation' => $state->generation,
+            'issuer_key_id' => $state->issuerKeyId,
             'last_reconcile_at' => $state->lastReconcileAt,
+            'network_id' => $state->networkId,
             'next_check_at' => $state->nextCheckAt,
             'obligations' => $obligations,
             'owner_revisions' => $state->ownerRevisions,
@@ -178,7 +188,41 @@ final class FileSyncStore implements SyncStore
             throw new InvalidContractException('Synchronization store timestamps are invalid.');
         }
 
-        return new SyncState($generation, $records, $events, $obligations, $revisions, $lastReconcile, $nextCheck);
+        $networkId = $root['network_id'] ?? '';
+        $issuerKeyId = $root['issuer_key_id'] ?? '';
+        if (!is_string($networkId) || !is_string($issuerKeyId)) {
+            throw new InvalidContractException('Synchronization store identity epoch is invalid.');
+        }
+
+        return new SyncState($generation, $records, $events, $obligations, $revisions, $lastReconcile, $nextCheck, $networkId, $issuerKeyId);
+    }
+
+    private function assertEpoch(SyncState $state): void
+    {
+        if ($this->networkId !== '' && $state->networkId !== '' && $state->networkId !== $this->networkId) {
+            throw new InvalidContractException('Synchronization store network does not match this identity epoch.');
+        }
+        if ($this->issuerKeyId !== '' && $state->issuerKeyId !== '' && $state->issuerKeyId !== $this->issuerKeyId) {
+            throw new InvalidContractException('Synchronization store issuer does not match this identity epoch.');
+        }
+    }
+
+    private function stamp(SyncState $previous, SyncState $next): SyncState
+    {
+        $network = $this->networkId !== '' ? $this->networkId : ($next->networkId !== '' ? $next->networkId : $previous->networkId);
+        $issuer = $this->issuerKeyId !== '' ? $this->issuerKeyId : ($next->issuerKeyId !== '' ? $next->issuerKeyId : $previous->issuerKeyId);
+
+        return new SyncState(
+            $next->generation,
+            $next->records,
+            $next->events,
+            $next->obligations,
+            $next->ownerRevisions,
+            $next->lastReconcileAt,
+            $next->nextCheckAt,
+            $network,
+            $issuer,
+        );
     }
 
     /**

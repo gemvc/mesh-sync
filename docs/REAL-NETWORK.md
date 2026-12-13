@@ -46,6 +46,12 @@ Idle after qualification: ~0.01–0.5% CPU/container, ~40–46 MiB RSS/node, reg
 
 Composer vendor `gemvc/mesh-sync` inside the image: ~444 KiB. Source tree excluding vendor/git: ~206 KiB.
 
+## Identity epochs
+
+- **Restart:** keep identities and `runtime/*.json`.
+- **Recovery:** `startup()` remirror + pending deliveries.
+- **Destructive reset:** `scripts/bootstrap-sync.sh --sync3|--sync10` (re-enroll, wipe stores). Leftover stores from a previous issuer/network fail closed.
+
 ## Revocation and crash boundary
 
 - `RevocationSink` is applied on `ChangeKind::Revoke` before membership is consulted again (`testIssuerRevokeUpdatesSink`).

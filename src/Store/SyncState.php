@@ -22,11 +22,13 @@ final readonly class SyncState
         public array $ownerRevisions,
         public int $lastReconcileAt = 0,
         public int $nextCheckAt = 0,
+        public string $networkId = '',
+        public string $issuerKeyId = '',
     ) {
     }
 
     public static function empty(): self
     {
-        return new self(0, [], [], [], [], 0, 0);
+        return new self(0, [], [], [], [], 0, 0, '', '');
     }
 }
