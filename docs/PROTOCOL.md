@@ -140,11 +140,22 @@ Workload authentication (optional HTTP) is **short-lived** and must be fresh on 
 
 `RetryPolicy`: base delay, multiplier, max delay, jitter, check interval (default 3600), parallelism (default 8).
 
+## Persistence boundary
+
+`SyncStore` and `LocalRegistry` are independent files. mesh-sync persists the replica first, then remirrors into `LocalRegistry` and an optional `RevocationSink`. A process crash between those steps is recovered on `startup()` remirror and on duplicate delivery (`already_applied`). Identical LocalRegistry registration bytes cannot be replayed (`ReplayGuard`); remirror treats “already accepted” as success.
+
+An issuer `revoke` event must be **issuer-signed** on both the envelope and the inner document. Workloads cannot `publish(ChangeKind::Revoke)`. Peers apply the event to `RevocationSink` so subsequent `MembershipAssessor` and DestinationTrust checks observe it. Storing the event in `SyncStore` alone is not trust.
+
+Ordinary restart keeps `SyncStore`. Intentional identity reprovisioning is a destructive reset. `FileSyncStore` stamps `network_id` and `issuer_key_id` and **fails closed** if a leftover file belongs to another epoch. It does not silently delete replica history.
+
 ## Limitations (Technical Preview)
 
 - Eventual consistency, not linearizability.
 - Peer addresses and memberships are operator-provisioned (no automatic key distribution).
 - Single-host file store; no distributed consensus.
-- 100-node results in this tree are in-process simulations plus a containerized PHPUnit run.
-- Revocation replication does not replace mesh-identity assessment at invocation time.
+- `SyncStore` and `LocalRegistry` are **not** one atomic durable transaction. Recovery is remirror-on-startup plus `already_applied` retries.
+- `LabSync/diagnostics` must not live-probe peers (default `diagnostics(false)`). Live `SYNC_CHECK` from every diagnostics poll saturates a 10-node Docker mesh.
+- Independent node volumes must be wiped when identities are re-provisioned. Leftover replica events signed under previous keys fail closed and split fingerprints.
+- 100-node results in this tree remain in-process simulations. Real-network evidence is 3 and 10 Docker nodes (see `docs/REAL-NETWORK.md`).
+- Docker Desktop CPU, RAM, and latency are not a production capacity claim.
 - Fast Internal Trust, aggregator, brokers, and streaming are out of scope.

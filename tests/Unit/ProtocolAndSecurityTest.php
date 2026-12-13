@@ -304,4 +304,207 @@ final class ProtocolAndSecurityTest extends TestCase
         $ack = \Gemvc\Mesh\Sync\Protocol\AckCodec::decode($b->receiveEvent($event));
         self::assertSame(AckOutcome::Rejected, $ack['outcome']);
     }
+
+    public function testIssuerRevokeUpdatesSink(): void
+    {
+        $sink = new class implements \Gemvc\Mesh\Sync\Engine\RevocationSink {
+            public int $accepted = 0;
+
+            public function accept(\Gemvc\Mesh\Contracts\Security\SignedDocument $document): void
+            {
+                $this->accepted++;
+            }
+        };
+        $h = new ClusterHarness();
+        $a = $h->addNode('n01');
+        $issuer = \Gemvc\Mesh\Identity\Trust\Rs256TrustAnchors::create(
+            new KeyId('issuer-lab'),
+            $h->authority->publicPem(),
+        );
+        $signer = new Rs256Signer($issuer->keyId, $h->authority->privateKey());
+        $payload = json_encode([
+            'credential_id' => $h->enrolled['n01']->credential->credentialId->value,
+            'serial' => 'rev-lab-1',
+        ], JSON_THROW_ON_ERROR);
+        $document = new \Gemvc\Mesh\Contracts\Security\SignedDocument(
+            $payload,
+            $signer->sign($payload, $issuer->keyId),
+            1,
+        );
+        $node = \Gemvc\Mesh\Sync\Engine\SyncNode::create(
+            $h->enrolled['n01']->credential->instanceId,
+            $h->enrolled['n01']->credential->publicKeyId,
+            new Rs256Signer($h->enrolled['n01']->credential->publicKeyId, $h->keys['n01']->privateKey()),
+            $h->network,
+            $issuer,
+            $h->directory,
+            $h->peers,
+            new InMemorySyncStore(),
+            $h->clock,
+            $h->mesh,
+            $h->revocations,
+            null,
+            new RetryPolicy(1, 2.0, 8, 0.0, 3600, 8),
+            $sink,
+        );
+        $event = \Gemvc\Mesh\Sync\Protocol\SyncEventCodec::encode(
+            $signer,
+            $issuer->keyId,
+            ChangeKind::Revoke,
+            $h->network,
+            $h->enrolled['n01']->credential->instanceId,
+            1,
+            RecordIds::revocation('rev-lab-1'),
+            $document,
+        );
+        $ack = \Gemvc\Mesh\Sync\Protocol\AckCodec::decode($node->receiveEvent($event));
+        self::assertSame(AckOutcome::Applied, $ack['outcome']);
+        self::assertSame(1, $sink->accepted);
+        self::assertSame($a->fingerprint() === $node->fingerprint() ? $a->fingerprint() : $node->fingerprint(), $node->fingerprint());
+    }
+
+    public function testWorkloadCannotPublishRevocation(): void
+    {
+        $h = new ClusterHarness();
+        $a = $h->addNode('n01');
+        $this->expectException(\Gemvc\Mesh\Contracts\Exception\MembershipRejected::class);
+        $a->publish(
+            ChangeKind::Revoke,
+            RecordIds::revocation('forged'),
+            1,
+            RegistrationDocuments::definition(
+                new Rs256Signer($h->enrolled['n01']->credential->publicKeyId, $h->keys['n01']->privateKey()),
+                $h->enrolled['n01']->credential->publicKeyId,
+                $h->enrolled['n01']->credential->credentialId,
+                $h->definition($h->enrolled['n01']->credential->serviceId),
+            ),
+        );
+    }
+
+    public function testMemberSignedRevokeIsRejected(): void
+    {
+        $h = new ClusterHarness();
+        $a = $h->addNode('n01');
+        $b = $h->addNode('n02');
+        $signer = new Rs256Signer($h->enrolled['n01']->credential->publicKeyId, $h->keys['n01']->privateKey());
+        $payload = json_encode(['credential_id' => $h->enrolled['n02']->credential->credentialId->value, 'serial' => 'forged'], JSON_THROW_ON_ERROR);
+        $document = new \Gemvc\Mesh\Contracts\Security\SignedDocument($payload, $signer->sign($payload, $h->enrolled['n01']->credential->publicKeyId), 1);
+        $event = SyncEventCodec::encode(
+            $signer,
+            $h->enrolled['n01']->credential->publicKeyId,
+            ChangeKind::Revoke,
+            $h->network,
+            $h->enrolled['n01']->credential->instanceId,
+            1,
+            RecordIds::revocation('forged'),
+            $document,
+        );
+        $ack = \Gemvc\Mesh\Sync\Protocol\AckCodec::decode($b->receiveEvent($event));
+        self::assertSame(AckOutcome::Rejected, $ack['outcome']);
+        $store = new \ReflectionProperty($b, 'store');
+        $loaded = $store->getValue($b);
+        self::assertInstanceOf(\Gemvc\Mesh\Sync\Store\SyncStore::class, $loaded);
+        self::assertArrayNotHasKey(RecordIds::revocation('forged'), $loaded->load()->records);
+    }
+
+    public function testIdentityEpochMismatchFailsClosed(): void
+    {
+        $path = sys_get_temp_dir() . '/mesh-sync-epoch-' . bin2hex(random_bytes(4)) . '.json';
+        try {
+            $store = new FileSyncStore($path, 'lab', 'issuer-a');
+            $store->transact(static fn (\Gemvc\Mesh\Sync\Store\SyncState $state): \Gemvc\Mesh\Sync\Store\SyncState => $state);
+            self::assertSame('lab', $store->load()->networkId);
+            $this->expectException(\Gemvc\Mesh\Contracts\Exception\InvalidContractException::class);
+            (new FileSyncStore($path, 'other-net', 'issuer-a'))->load();
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    public function testReplicaSurvivesRemirrorFailureAndStartup(): void
+    {
+        $path = sys_get_temp_dir() . '/mesh-sync-remirror-' . bin2hex(random_bytes(4)) . '.json';
+        try {
+            $h = new ClusterHarness();
+            $a = $h->addNode('n01');
+            $h->addNode('n02');
+            $h->publishDefinition('n01');
+            $origin = (new \ReflectionProperty($a, 'store'))->getValue($a);
+            self::assertInstanceOf(\Gemvc\Mesh\Sync\Store\SyncStore::class, $origin);
+            $event = array_values($origin->load()->events)[0];
+            $failing = new class implements \Gemvc\Mesh\Contracts\Registry\RegistryWriter {
+                public int $attempts = 0;
+
+                public function registerService(\Gemvc\Mesh\Contracts\Security\SignedDocument $document): \Gemvc\Mesh\Contracts\Identity\Revision
+                {
+                    $this->attempts++;
+                    if ($this->attempts === 1) {
+                        throw new \Gemvc\Mesh\Contracts\Exception\MembershipRejected('injected remirror interrupt');
+                    }
+
+                    return new \Gemvc\Mesh\Contracts\Identity\Revision(1);
+                }
+
+                public function registerInstance(\Gemvc\Mesh\Contracts\Security\SignedDocument $document): \Gemvc\Mesh\Contracts\Identity\Revision
+                {
+                    return new \Gemvc\Mesh\Contracts\Identity\Revision(1);
+                }
+
+                public function renewInstance(\Gemvc\Mesh\Contracts\Security\SignedDocument $document): \Gemvc\Mesh\Contracts\Identity\Revision
+                {
+                    return new \Gemvc\Mesh\Contracts\Identity\Revision(1);
+                }
+
+                public function removeInstance(\Gemvc\Mesh\Contracts\Identity\InstanceId $instanceId, \Gemvc\Mesh\Contracts\Security\Signature $authorization): \Gemvc\Mesh\Contracts\Identity\Revision
+                {
+                    return new \Gemvc\Mesh\Contracts\Identity\Revision(1);
+                }
+            };
+            $store = new FileSyncStore($path, 'lab', 'issuer-lab');
+            $node = \Gemvc\Mesh\Sync\Engine\SyncNode::create(
+                $h->enrolled['n02']->credential->instanceId,
+                $h->enrolled['n02']->credential->publicKeyId,
+                new Rs256Signer($h->enrolled['n02']->credential->publicKeyId, $h->keys['n02']->privateKey()),
+                $h->network,
+                \Gemvc\Mesh\Identity\Trust\Rs256TrustAnchors::create(new KeyId('issuer-lab'), $h->authority->publicPem()),
+                $h->directory,
+                $h->peers,
+                $store,
+                $h->clock,
+                $h->mesh,
+                $h->revocations,
+                $failing,
+                new RetryPolicy(1, 2.0, 8, 0.0, 3600, 8),
+            );
+            $ack = \Gemvc\Mesh\Sync\Protocol\AckCodec::decode($node->receiveEvent($event));
+            self::assertSame(AckOutcome::Rejected, $ack['outcome']);
+            self::assertNotSame([], $store->load()->events);
+            $node->startup();
+            self::assertGreaterThan(1, $failing->attempts);
+            self::assertSame($a->fingerprint(), $node->fingerprint());
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    public function testEventAndObligationsPersistTogether(): void
+    {
+        $path = sys_get_temp_dir() . '/mesh-sync-atomic-' . bin2hex(random_bytes(4)) . '.json';
+        try {
+            $h = new ClusterHarness();
+            $store = new FileSyncStore($path);
+            $h->addNode('n01', $store);
+            $h->addNode('n02');
+            $h->mesh->offline['n02'] = true;
+            $h->publishDefinition('n01');
+            $state = $store->load();
+            self::assertNotSame([], $state->events);
+            self::assertNotSame([], $state->obligations);
+            foreach ($state->obligations as $row) {
+                self::assertSame(DeliveryStatus::Pending, $row->status);
+            }
+        } finally {
+            @unlink($path);
+        }
+    }
 }

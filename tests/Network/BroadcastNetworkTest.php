@@ -183,7 +183,7 @@ final class BroadcastNetworkTest extends TestCase
         self::assertSame(0, $h->mesh->inventories);
         self::assertSame(0, $h->mesh->fetches);
         self::assertGreaterThan(0, $h->mesh->checks);
-        $diag = $a->diagnostics();
+        $diag = $a->diagnostics(true);
         self::assertSame($a->fingerprint(), $diag->fingerprint);
         self::assertSame(2, $diag->knownPeerCount);
         self::assertSame(2, $diag->synchronizedPeerCount);
