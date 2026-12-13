@@ -365,7 +365,7 @@ final class SyncNode implements RegistrySynchronizer
         $this->deliverPending();
     }
 
-    public function diagnostics(): SyncDiagnostics
+    public function diagnostics(bool $probePeers = false): SyncDiagnostics
     {
         $state = $this->store->load();
         $pending = 0;
@@ -390,16 +390,18 @@ final class SyncNode implements RegistrySynchronizer
         }
         $total = $pending + $failed + $acked;
         $inSync = 0;
-        foreach ($this->peers->all() as $peer) {
-            if ($peer->instanceId->value === $this->self->value) {
-                continue;
-            }
-            try {
-                $response = CheckCodec::decodeResponse($this->transport->check($peer, $this->checkRequest()));
-                if ($response['status'] === CheckStatus::InSync) {
-                    $inSync++;
+        if ($probePeers) {
+            foreach ($this->peers->all() as $peer) {
+                if ($peer->instanceId->value === $this->self->value) {
+                    continue;
                 }
-            } catch (TransportException | MembershipRejected | AuthenticationFailed) {
+                try {
+                    $response = CheckCodec::decodeResponse($this->transport->check($peer, $this->checkRequest()));
+                    if ($response['status'] === CheckStatus::InSync) {
+                        $inSync++;
+                    }
+                } catch (TransportException | MembershipRejected | AuthenticationFailed) {
+                }
             }
         }
 
