@@ -73,6 +73,7 @@ final class SyncNode implements RegistrySynchronizer
         NetworkRevocationSource $revocations,
         ?RegistryWriter $registry = null,
         ?RetryPolicy $retry = null,
+        ?RevocationSink $revocationSink = null,
     ): self {
         return new self(
             $self,
@@ -85,7 +86,7 @@ final class SyncNode implements RegistrySynchronizer
             $clock,
             $transport,
             $retry ?? new RetryPolicy(),
-            new EventApplier($registry),
+            new EventApplier($registry, $revocationSink),
             new EventAuthenticator($directory, $issuer, $network, $clock, $revocations),
         );
     }
@@ -195,6 +196,7 @@ final class SyncNode implements RegistrySynchronizer
                 $state->nextCheckAt,
             );
         });
+        $this->remirrorDecoded(SyncEventCodec::decode($event));
         $this->deliverPending();
 
         return $event;
@@ -234,6 +236,7 @@ final class SyncNode implements RegistrySynchronizer
                 $state->nextCheckAt,
             );
         });
+        $this->remirrorDecoded($decoded);
         $this->deliverPending();
 
         return $event;
@@ -258,6 +261,15 @@ final class SyncNode implements RegistrySynchronizer
 
                 return $applied['state'];
             });
+            if ($outcome === AckOutcome::Applied || $outcome === AckOutcome::AlreadyApplied) {
+                try {
+                    $this->applier->remirror($decoded);
+                } catch (MembershipRejected) {
+                    if ($outcome === AckOutcome::Applied) {
+                        $outcome = AckOutcome::Rejected;
+                    }
+                }
+            }
         } catch (AuthenticationFailed | MembershipRejected | \InvalidArgumentException) {
             $outcome = AckOutcome::Rejected;
         }
@@ -348,6 +360,7 @@ final class SyncNode implements RegistrySynchronizer
         $this->store->transact(function (SyncState $state): SyncState {
             return $state;
         });
+        $this->remirrorReplica();
         $this->reconcileReachablePeers();
         $this->deliverPending();
     }
@@ -598,6 +611,33 @@ final class SyncNode implements RegistrySynchronizer
             try {
                 $this->transport->deliver($peer, $event);
             } catch (TransportException) {
+            }
+        }
+    }
+
+    /**
+     * @param array{
+     *   digest: string,
+     *   event_id: string,
+     *   kind: ChangeKind,
+     *   network_id: string,
+     *   owner_instance_id: string,
+     *   owner_revision: int,
+     *   record_id: string,
+     *   registry_document: SignedDocument
+     * } $decoded
+     */
+    private function remirrorDecoded(array $decoded): void
+    {
+        $this->applier->remirror($decoded);
+    }
+
+    private function remirrorReplica(): void
+    {
+        foreach ($this->store->load()->events as $event) {
+            try {
+                $this->applier->remirror(SyncEventCodec::decode($event));
+            } catch (MembershipRejected) {
             }
         }
     }

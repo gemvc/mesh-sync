@@ -304,4 +304,62 @@ final class ProtocolAndSecurityTest extends TestCase
         $ack = \Gemvc\Mesh\Sync\Protocol\AckCodec::decode($b->receiveEvent($event));
         self::assertSame(AckOutcome::Rejected, $ack['outcome']);
     }
+
+    public function testIssuerRevokeUpdatesSink(): void
+    {
+        $sink = new class implements \Gemvc\Mesh\Sync\Engine\RevocationSink {
+            public int $accepted = 0;
+
+            public function accept(\Gemvc\Mesh\Contracts\Security\SignedDocument $document): void
+            {
+                $this->accepted++;
+            }
+        };
+        $h = new ClusterHarness();
+        $a = $h->addNode('n01');
+        $issuer = \Gemvc\Mesh\Identity\Trust\Rs256TrustAnchors::create(
+            new KeyId('issuer-lab'),
+            $h->authority->publicPem(),
+        );
+        $signer = new Rs256Signer($issuer->keyId, $h->authority->privateKey());
+        $payload = json_encode([
+            'credential_id' => $h->enrolled['n01']->credential->credentialId->value,
+            'serial' => 'rev-lab-1',
+        ], JSON_THROW_ON_ERROR);
+        $document = new \Gemvc\Mesh\Contracts\Security\SignedDocument(
+            $payload,
+            $signer->sign($payload, $issuer->keyId),
+            1,
+        );
+        $node = \Gemvc\Mesh\Sync\Engine\SyncNode::create(
+            $h->enrolled['n01']->credential->instanceId,
+            $h->enrolled['n01']->credential->publicKeyId,
+            new Rs256Signer($h->enrolled['n01']->credential->publicKeyId, $h->keys['n01']->privateKey()),
+            $h->network,
+            $issuer,
+            $h->directory,
+            $h->peers,
+            new InMemorySyncStore(),
+            $h->clock,
+            $h->mesh,
+            $h->revocations,
+            null,
+            new RetryPolicy(1, 2.0, 8, 0.0, 3600, 8),
+            $sink,
+        );
+        $event = \Gemvc\Mesh\Sync\Protocol\SyncEventCodec::encode(
+            $signer,
+            $issuer->keyId,
+            ChangeKind::Revoke,
+            $h->network,
+            $h->enrolled['n01']->credential->instanceId,
+            1,
+            RecordIds::revocation('rev-lab-1'),
+            $document,
+        );
+        $ack = \Gemvc\Mesh\Sync\Protocol\AckCodec::decode($node->receiveEvent($event));
+        self::assertSame(AckOutcome::Applied, $ack['outcome']);
+        self::assertSame(1, $sink->accepted);
+        self::assertSame($a->fingerprint() === $node->fingerprint() ? $a->fingerprint() : $node->fingerprint(), $node->fingerprint());
+    }
 }

@@ -17,8 +17,10 @@ use Gemvc\Mesh\Sync\Store\SyncState;
 
 final class EventApplier
 {
-    public function __construct(private readonly ?RegistryWriter $registry = null)
-    {
+    public function __construct(
+        private readonly ?RegistryWriter $registry = null,
+        private readonly ?RevocationSink $revocations = null,
+    ) {
     }
 
     /**
@@ -60,7 +62,6 @@ final class EventApplier
                 return ['outcome' => AckOutcome::Conflict, 'state' => $state];
             }
         }
-        $this->mirror($decoded);
         $records = $state->records;
         $tombstone = $decoded['kind'] === ChangeKind::RemoveInstance;
         $records[$decoded['record_id']] = new ReplicatedRecord(
@@ -91,6 +92,9 @@ final class EventApplier
     }
 
     /**
+     * Mirrors a committed replica event into LocalRegistry and the revocation sink.
+     * SyncStore persistence is independent; this method is also used after restart.
+     *
      * @param array{
      *   digest: string,
      *   event_id: string,
@@ -102,24 +106,38 @@ final class EventApplier
      *   registry_document: SignedDocument
      * } $decoded
      */
-    private function mirror(array $decoded): void
+    public function remirror(array $decoded): void
     {
+        if ($decoded['kind'] === ChangeKind::Revoke) {
+            $this->revoke($decoded['registry_document']);
+
+            return;
+        }
         if ($this->registry === null) {
             return;
         }
         try {
-            match ($decoded['kind']) {
-                ChangeKind::UpsertDefinition => $this->registry->registerService($decoded['registry_document']),
-                ChangeKind::UpsertInstance => $this->upsertInstance($decoded['registry_document']),
-                ChangeKind::RemoveInstance => $this->removeInstance($decoded['record_id'], $decoded['registry_document']),
-                ChangeKind::Revoke => null,
-            };
+            if ($decoded['kind'] === ChangeKind::UpsertDefinition) {
+                $this->registry->registerService($decoded['registry_document']);
+            } elseif ($decoded['kind'] === ChangeKind::UpsertInstance) {
+                $this->upsertInstance($decoded['registry_document']);
+            } elseif ($decoded['kind'] === ChangeKind::RemoveInstance) {
+                $this->removeInstance($decoded['record_id'], $decoded['registry_document']);
+            }
         } catch (MembershipRejected $exception) {
             if ($decoded['kind'] === ChangeKind::RemoveInstance) {
                 return;
             }
+            if (str_contains($exception->getMessage(), 'already accepted')) {
+                return;
+            }
             throw $exception;
         }
+    }
+
+    private function revoke(SignedDocument $document): void
+    {
+        $this->revocations?->accept($document);
     }
 
     private function upsertInstance(SignedDocument $document): void

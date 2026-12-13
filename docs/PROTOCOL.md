@@ -140,6 +140,12 @@ Workload authentication (optional HTTP) is **short-lived** and must be fresh on 
 
 `RetryPolicy`: base delay, multiplier, max delay, jitter, check interval (default 3600), parallelism (default 8).
 
+## Persistence boundary
+
+`SyncStore` and `LocalRegistry` are independent files. mesh-sync persists the replica first, then remirrors into `LocalRegistry` and an optional `RevocationSink`. A process crash between those steps is recovered on `startup()` remirror and on duplicate delivery (`already_applied`). Identical LocalRegistry registration bytes cannot be replayed (`ReplayGuard`); remirror treats “already accepted” as success.
+
+An issuer `revoke` event is applied to `RevocationSink` so subsequent `MembershipAssessor` checks observe it. Storing the event in `SyncStore` alone is not trust.
+
 ## Limitations (Technical Preview)
 
 - Eventual consistency, not linearizability.
