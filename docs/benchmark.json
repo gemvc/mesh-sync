@@ -1,0 +1,11 @@
+{
+    "two_node_broadcast_ms": 3.62,
+    "two_node_setup_ms": 26.844,
+    "deliveries": 1,
+    "peak_memory_bytes": 4194304,
+    "fingerprints_match": true,
+    "hundred_node_setup_ms": 2638.871,
+    "hundred_node_broadcast_ms": 116.364,
+    "hundred_node_deliveries": 99,
+    "hundred_node_peak_memory_bytes": 6291456
+}

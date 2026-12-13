@@ -1,0 +1,7 @@
+services:
+  phpunit:
+    image: php:8.2-cli
+    working_dir: /app
+    volumes:
+      - ..:/app
+    command: ["php", "vendor/bin/phpunit", "--no-coverage"]

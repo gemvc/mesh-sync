@@ -1,0 +1,55 @@
+{
+    "name": "gemvc/mesh-sync",
+    "description": "Decentralized, event-driven Registry synchronization for GEMVC Mesh.",
+    "type": "library",
+    "license": "MIT",
+    "keywords": ["gemvc", "mesh", "registry", "synchronization"],
+    "authors": [
+        {
+            "name": "Ali Khorsandfard",
+            "homepage": "https://www.gemvc.de"
+        }
+    ],
+    "homepage": "https://github.com/gemvc/mesh-sync",
+    "require": {
+        "php": ">=8.2",
+        "ext-openssl": "*",
+        "gemvc/mesh-contracts": "^0.4",
+        "gemvc/mesh-identity": "^0.1.2",
+        "gemvc/mesh-registry": "^0.1"
+    },
+    "require-dev": {
+        "gemvc/mesh-http": "^0.2.0",
+        "phpstan/phpstan": "^2.1",
+        "phpunit/phpunit": "^10.5"
+    },
+    "suggest": {
+        "gemvc/mesh-http": "Optional authenticated HTTP adapter for SYNC_CHECK and event delivery."
+    },
+    "autoload": {
+        "psr-4": {
+            "Gemvc\\Mesh\\Sync\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Gemvc\\Mesh\\Sync\\Tests\\": "tests/"
+        }
+    },
+    "archive": {
+        "exclude": [
+            "/tests",
+            "/.github",
+            "/.phpunit.cache",
+            "/phpunit.xml",
+            "/phpstan.neon",
+            "/docker"
+        ]
+    },
+    "scripts": {
+        "phpstan": "phpstan analyse --no-progress",
+        "test": "phpunit --no-coverage"
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}
