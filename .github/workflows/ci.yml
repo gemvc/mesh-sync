@@ -1,24 +1,45 @@
+# CI only. Not a release workflow. Actions pinned 2026-12-14:
+# checkout 11d5960a326750d5838078e36cf38b85af677262
+# setup-php eb7c497e18156a6bbabfef1d3a82760b9eda3962
+# cache 0057852bfaa89a56745cba8c7296529d2fc39830
 name: ci
 
 on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       matrix:
         php: ['8.2', '8.5']
     steps:
-      - uses: actions/checkout@v4
-      - uses: shivammathur/setup-php@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
         with:
           php-version: ${{ matrix.php }}
           extensions: openssl, curl
           coverage: none
+          tools: composer
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.composer/cache/files
+          key: composer-${{ runner.os }}-php${{ matrix.php }}-${{ hashFiles('composer.json', 'composer.lock') }}
+          restore-keys: |
+            composer-${{ runner.os }}-php${{ matrix.php }}-
       - run: composer validate --strict
       - run: composer install --no-interaction --prefer-dist
+      - run: composer check-platform-reqs --no-interaction
+
       - name: PHP syntax
         run: find src tests -name '*.php' -print0 | xargs -0 -n1 php -l
       - run: composer test
